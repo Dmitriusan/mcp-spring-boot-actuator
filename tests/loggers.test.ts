@@ -121,6 +121,35 @@ describe("analyzeLoggers — inconsistent levels", () => {
     const result = analyzeLoggers(json);
     expect(result.issues.some((i) => i.message.includes("inconsistent"))).toBe(true);
   });
+
+  it("should not report inconsistency for org.springframework sub-packages with different levels", () => {
+    // Spring sub-modules intentionally have different log levels — e.g. enabling DEBUG
+    // for org.springframework.web while keeping org.springframework.data at INFO is a
+    // common and correct pattern. Flagging this as "inconsistent" is noise.
+    const json = JSON.stringify({
+      loggers: {
+        ROOT: { configuredLevel: "INFO", effectiveLevel: "INFO" },
+        "org.springframework.web": { configuredLevel: "DEBUG", effectiveLevel: "DEBUG" },
+        "org.springframework.data": { configuredLevel: "INFO", effectiveLevel: "INFO" },
+      },
+    });
+    const result = analyzeLoggers(json);
+    const inconsistencyIssues = result.issues.filter((i) => i.message.includes("inconsistent") && i.message.includes("org.springframework"));
+    expect(inconsistencyIssues).toHaveLength(0);
+  });
+
+  it("should not report inconsistency for org.hibernate sub-packages with different levels", () => {
+    const json = JSON.stringify({
+      loggers: {
+        ROOT: { configuredLevel: "INFO", effectiveLevel: "INFO" },
+        "org.hibernate.SQL": { configuredLevel: "DEBUG", effectiveLevel: "DEBUG" },
+        "org.hibernate.type": { configuredLevel: "WARN", effectiveLevel: "WARN" },
+      },
+    });
+    const result = analyzeLoggers(json);
+    const inconsistencyIssues = result.issues.filter((i) => i.message.includes("inconsistent") && i.message.includes("org.hibernate"));
+    expect(inconsistencyIssues).toHaveLength(0);
+  });
 });
 
 describe("analyzeLoggers — level distribution", () => {

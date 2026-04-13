@@ -159,6 +159,9 @@ function detectInconsistentLevels(
     const parts = logger.name.split(".");
     if (parts.length < 2) continue;
     const pkg = parts.slice(0, 2).join(".");
+    // Skip framework packages — sub-packages intentionally use different levels
+    // (e.g. org.springframework.web at DEBUG while org.springframework.data stays INFO).
+    if (KEY_FRAMEWORKS.some((fw) => logger.name.startsWith(fw))) continue;
     const group = packageGroups.get(pkg) || [];
     group.push(logger);
     packageGroups.set(pkg, group);
