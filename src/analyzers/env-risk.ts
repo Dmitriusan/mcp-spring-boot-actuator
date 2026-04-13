@@ -26,6 +26,7 @@ const SECRET_PATTERNS = [
   /password/i, /secret/i, /api[._-]?key/i, /token/i,
   /credential/i, /private[._-]?key/i, /access[._-]?key/i,
   /auth/i, /jwt/i, /client[._-]?secret/i,
+  /\bpwd\b/i, /passphrase/i,
 ];
 
 // Properties that should differ between dev and production
