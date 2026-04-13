@@ -1017,3 +1017,113 @@ describe("analyzeEnv — open-in-view check", () => {
     expect(report.risks.some(r => r.property === "spring.jpa.open-in-view")).toBe(false);
   });
 });
+
+describe("analyzeEnv — pwd/passphrase secret detection", () => {
+  it("flags db.pwd as an unmasked secret", () => {
+    // db.pwd is a common shorthand for database password, especially in older
+    // Spring apps and third-party connection pool configs.
+    const json = JSON.stringify({
+      activeProfiles: ["prod"],
+      propertySources: [
+        {
+          name: "applicationConfig",
+          properties: {
+            "db.pwd": { value: "s3cr3t_value" },
+          },
+        },
+      ],
+    });
+    const report = analyzeEnv(json);
+    expect(report.risks.some(r => r.property === "db.pwd" && r.severity === "CRITICAL")).toBe(true);
+  });
+
+  it("flags ssh.passphrase as an unmasked secret", () => {
+    const json = JSON.stringify({
+      activeProfiles: ["prod"],
+      propertySources: [
+        {
+          name: "applicationConfig",
+          properties: {
+            "ssh.passphrase": { value: "my_key_passphrase" },
+          },
+        },
+      ],
+    });
+    const report = analyzeEnv(json);
+    expect(report.risks.some(r => r.property === "ssh.passphrase" && r.severity === "CRITICAL")).toBe(true);
+  });
+
+  it("does not confuse 'updated' or 'password' with pwd pattern", () => {
+    // The \bpwd\b word-boundary pattern must not match substrings like 'updated'
+    const json = JSON.stringify({
+      activeProfiles: ["prod"],
+      propertySources: [
+        {
+          name: "applicationConfig",
+          properties: {
+            "app.last-updated": { value: "2024-01-01" },
+          },
+        },
+      ],
+    });
+    const report = analyzeEnv(json);
+    expect(report.risks.some(r => r.property === "app.last-updated")).toBe(false);
+  });
+});
+
+describe("analyzeMetrics — GC pause with low total but high average", () => {
+  it("warns on high average GC pause even when total pause time is under 5 seconds", () => {
+    // 3 pauses of ~1s each → total 3s (was previously below the gcPauseTotal > 5 guard),
+    // but avg 1000ms is far above the 200ms threshold and must be reported.
+    const json = JSON.stringify({
+      "jvm.memory.used": 400000000,
+      "jvm.memory.max": 1000000000,
+      "jvm.gc.pause.count": {
+        measurements: [{ statistic: "COUNT", value: 3 }],
+      },
+      "jvm.gc.pause.total": {
+        measurements: [{ statistic: "TOTAL_TIME", value: 3.0 }],
+      },
+    });
+    const report = analyzeMetrics(json);
+    expect(report.jvm).not.toBeNull();
+    expect(report.issues.some(i => i.category === "jvm.gc" && i.severity === "WARNING")).toBe(true);
+    expect(report.recommendations.some(r => r.includes("ZGC") || r.includes("G1"))).toBe(true);
+  });
+
+  it("does not warn when GC pause average is under 200ms", () => {
+    // Many short pauses — average well below the 200ms threshold
+    const json = JSON.stringify({
+      "jvm.memory.used": 400000000,
+      "jvm.memory.max": 1000000000,
+      "jvm.gc.pause.count": {
+        measurements: [{ statistic: "COUNT", value: 100 }],
+      },
+      "jvm.gc.pause.total": {
+        measurements: [{ statistic: "TOTAL_TIME", value: 5.0 }],
+      },
+    });
+    // avg = (5/100)*1000 = 50ms — no warning expected
+    const report = analyzeMetrics(json);
+    expect(report.issues.some(i => i.category === "jvm.gc")).toBe(false);
+  });
+});
+
+describe("analyzeBeans — self-referential dependency", () => {
+  it("detects a bean that lists itself as a dependency", () => {
+    // Spring Boot prevents self-injection at startup, but the cycle detector
+    // should still report it if it appears in the beans payload.
+    const json = JSON.stringify({
+      contexts: {
+        application: {
+          beans: {
+            selfRef: { scope: "singleton", type: "com.example.SelfRef", dependencies: ["selfRef"] },
+          },
+        },
+      },
+    });
+    const report = analyzeBeans(json);
+    expect(report.issues.some(i => i.message.includes("Circular dependency"))).toBe(true);
+    expect(report.issues.some(i => i.beans.includes("selfRef"))).toBe(true);
+  });
+});

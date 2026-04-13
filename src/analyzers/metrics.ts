@@ -167,7 +167,7 @@ function extractJvmMetrics(
     );
   }
 
-  if (jvm.gcPauseTotal > 5 && jvm.gcPauseCount > 0) {
+  if (jvm.gcPauseCount > 0) {
     const avgPause = (jvm.gcPauseTotal / jvm.gcPauseCount) * 1000;
     if (avgPause > 200) {
       issues.push({
