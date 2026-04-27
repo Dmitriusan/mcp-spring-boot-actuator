@@ -1127,3 +1127,110 @@ describe("analyzeBeans — self-referential dependency", () => {
     expect(report.issues.some(i => i.beans.includes("selfRef"))).toBe(true);
   });
 });
+
+describe("analyzeBeans — non-string field coercions", () => {
+  it("defaults scope to singleton when value is a non-string", () => {
+    // Malformed actuator output can return scope as a number (e.g. some proxy wrappers
+    // serialize Java enum ordinals). The as-cast coercion would silently store 0 as scope,
+    // breaking the 'scope === "prototype"' mismatch check downstream.
+    const json = JSON.stringify({
+      contexts: {
+        application: {
+          beans: {
+            weirdBean: { scope: 0, type: 42, dependencies: ["realDep"], resource: true },
+            realDep: { scope: "singleton", type: "com.Dep", dependencies: [] },
+          },
+        },
+      },
+    });
+    const report = analyzeBeans(json);
+    expect(report.totalBeans).toBe(2);
+    const weird = report.beans.find(b => b.name === "weirdBean");
+    expect(weird).toBeDefined();
+    expect(weird!.scope).toBe("singleton");
+    expect(weird!.type).toBe("unknown");
+    expect(weird!.resource).toBeNull();
+  });
+
+  it("filters non-string entries out of dependencies array", () => {
+    // A dependency array with mixed types should only keep string entries so
+    // that downstream graph traversal never sees non-string node names.
+    const json = JSON.stringify({
+      contexts: {
+        application: {
+          beans: {
+            mixedDeps: { scope: "singleton", type: "com.Mixed", dependencies: ["validDep", 99, null, "anotherDep"] },
+            validDep: { scope: "singleton", type: "com.Valid", dependencies: [] },
+            anotherDep: { scope: "singleton", type: "com.Another", dependencies: [] },
+          },
+        },
+      },
+    });
+    const report = analyzeBeans(json);
+    const mixed = report.beans.find(b => b.name === "mixedDeps");
+    expect(mixed).toBeDefined();
+    expect(mixed!.dependencies).toEqual(["validDep", "anotherDep"]);
+  });
+});
+
+describe("analyzeEnv — auth pattern narrowing", () => {
+  it("does not flag auth.enabled as a secret", () => {
+    // /auth/i was too broad and produced CRITICAL false positives for boolean
+    // config flags like app.auth.enabled or spring.security.oauth2.*.enabled.
+    const json = JSON.stringify({
+      activeProfiles: ["prod"],
+      propertySources: [{
+        name: "applicationConfig",
+        properties: {
+          "app.auth.enabled": { value: "true" },
+          "app.auth.provider": { value: "oauth2" },
+        },
+      }],
+    });
+    const report = analyzeEnv(json);
+    expect(report.risks.some(r => r.property === "app.auth.enabled" && r.severity === "CRITICAL")).toBe(false);
+    expect(report.risks.some(r => r.property === "app.auth.provider" && r.severity === "CRITICAL")).toBe(false);
+  });
+
+  it("flags auth.key and auth_key as unmasked secrets", () => {
+    // auth_key / auth.key are genuine credential properties not covered by other
+    // patterns (/token/, /secret/, /password/, etc.) and must remain detectable.
+    const json = JSON.stringify({
+      activeProfiles: ["prod"],
+      propertySources: [{
+        name: "applicationConfig",
+        properties: {
+          "service.auth.key": { value: "live_abc123xyz" },
+          "integration.auth_key": { value: "sk-very-real-key" },
+        },
+      }],
+    });
+    const report = analyzeEnv(json);
+    expect(report.risks.some(r => r.property === "service.auth.key" && r.severity === "CRITICAL")).toBe(true);
+    expect(report.risks.some(r => r.property === "integration.auth_key" && r.severity === "CRITICAL")).toBe(true);
+  });
+});
+
+describe("analyzeMetrics — mixed flat and measurement format", () => {
+  it("handles a payload where some metrics are flat numbers and others use Spring Boot measurement format", () => {
+    // Real payloads assembled from multiple /metrics scrapes can mix formats.
+    // getMetric() supports both paths; this test exercises both in a single call.
+    const json = JSON.stringify({
+      "jvm.memory.used": 900000000,
+      "jvm.memory.max": { measurements: [{ statistic: "VALUE", value: 1000000000 }] },
+      "jvm.threads.live": 120,
+      "jvm.gc.pause.count": { measurements: [{ statistic: "COUNT", value: 20 }] },
+      "jvm.gc.pause.total": 6.0,
+    });
+    const report = analyzeMetrics(json);
+    expect(report.jvm).not.toBeNull();
+    expect(report.jvm!.heapUsed).toBe(900000000);
+    expect(report.jvm!.heapMax).toBe(1000000000);
+    expect(report.jvm!.heapUtilization).toBeCloseTo(0.9, 5);
+    expect(report.jvm!.threadCount).toBe(120);
+    expect(report.jvm!.gcPauseCount).toBe(20);
+    expect(report.jvm!.gcPauseTotal).toBe(6.0);
+    // avg = (6/20)*1000 = 300ms → should warn
+    expect(report.issues.some(i => i.category === "jvm.gc" && i.severity === "WARNING")).toBe(true);
+  });
+});
