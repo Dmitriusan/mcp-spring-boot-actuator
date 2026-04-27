@@ -74,12 +74,13 @@ export function analyzeBeans(json: string): BeansReport {
     for (const [name, val] of Object.entries(data)) {
       if (val && typeof val === "object" && "scope" in (val as Record<string, unknown>)) {
         const beanData = val as Record<string, unknown>;
+        const rawDeps = beanData.dependencies;
         beans.push({
           name,
-          scope: (beanData.scope as string) ?? "singleton",
-          type: (beanData.type as string) ?? "unknown",
-          dependencies: (beanData.dependencies as string[]) ?? [],
-          resource: (beanData.resource as string) ?? null,
+          scope: typeof beanData.scope === "string" ? beanData.scope : "singleton",
+          type: typeof beanData.type === "string" ? beanData.type : "unknown",
+          dependencies: Array.isArray(rawDeps) ? (rawDeps as unknown[]).filter(d => typeof d === "string") as string[] : [],
+          resource: typeof beanData.resource === "string" ? beanData.resource : null,
         });
       }
     }
@@ -101,12 +102,13 @@ export function analyzeBeans(json: string): BeansReport {
 
 function extractBeans(beanMap: Record<string, Record<string, unknown>>, beans: BeanInfo[]): void {
   for (const [name, beanData] of Object.entries(beanMap)) {
+    const rawDeps = beanData.dependencies;
     beans.push({
       name,
-      scope: (beanData.scope as string) ?? "singleton",
-      type: (beanData.type as string) ?? "unknown",
-      dependencies: (beanData.dependencies as string[]) ?? [],
-      resource: (beanData.resource as string) ?? null,
+      scope: typeof beanData.scope === "string" ? beanData.scope : "singleton",
+      type: typeof beanData.type === "string" ? beanData.type : "unknown",
+      dependencies: Array.isArray(rawDeps) ? (rawDeps as unknown[]).filter(d => typeof d === "string") as string[] : [],
+      resource: typeof beanData.resource === "string" ? beanData.resource : null,
     });
   }
 }
