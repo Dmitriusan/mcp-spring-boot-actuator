@@ -21,11 +21,15 @@ export interface EnvReport {
   recommendations: string[];
 }
 
-// Patterns that indicate credentials or secrets
+// Patterns that indicate credentials or secrets.
+// Deliberately excludes bare /auth/i: it matches non-secret config keys like
+// auth.enabled, auth.server.url, and spring.security.oauth2.*.authorization-grant-type.
+// Cases that genuinely need auth-prefix matching (auth_key, auth.key) are covered by
+// the dedicated pattern below; all other auth-related secrets hit /token/, /secret/, etc.
 const SECRET_PATTERNS = [
   /password/i, /secret/i, /api[._-]?key/i, /token/i,
   /credential/i, /private[._-]?key/i, /access[._-]?key/i,
-  /auth/i, /jwt/i, /client[._-]?secret/i,
+  /\bauth[._-]?key\b/i, /jwt/i, /client[._-]?secret/i,
   /\bpwd\b/i, /passphrase/i,
 ];
 
