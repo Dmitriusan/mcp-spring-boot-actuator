@@ -148,6 +148,21 @@ describe("parseHealth", () => {
     const report = parseHealth(json);
     expect(report.issues.some(i => i.component === "secondary")).toBe(true);
   });
+
+  it("deduplicates recommendations when multiple same-type components fail", () => {
+    // Both 'db' and 'dataSource' are DOWN — same recommendation branch fires twice.
+    // After deduplication, the Database recommendation should appear exactly once.
+    const json = JSON.stringify({
+      status: "DOWN",
+      components: {
+        db: { status: "DOWN", details: { error: "Connection refused" } },
+        dataSource: { status: "DOWN", details: { error: "Timeout" } },
+      },
+    });
+    const report = parseHealth(json);
+    const dbRecs = report.recommendations.filter(r => r.includes("Database health check failed"));
+    expect(dbRecs).toHaveLength(1);
+  });
 });
 
 // --- Metrics Analyzer Tests ---
@@ -264,6 +279,53 @@ describe("analyzeMetrics", () => {
     const report = analyzeMetrics(json);
     expect(report.jvm).not.toBeNull();
     expect(report.jvm!.heapUsed).toBe(800000000);
+  });
+
+  it("warns on high non-heap usage without configured limit", () => {
+    // 250 MB non-heap, no max set (-1 means unlimited)
+    const json = JSON.stringify({
+      "jvm.memory.used": 200000000,
+      "jvm.memory.max": 1000000000,
+      "jvm.memory.used.nonheap": 250_000_000,
+      "jvm.memory.max.nonheap": -1,
+    });
+    const report = analyzeMetrics(json);
+    expect(report.issues.some(i => i.category === "jvm.memory.nonheap" && i.severity === "WARNING")).toBe(true);
+    expect(report.recommendations.some(r => r.includes("MaxMetaspaceSize"))).toBe(true);
+  });
+
+  it("reports CRITICAL when non-heap exceeds 500 MB with no limit", () => {
+    const json = JSON.stringify({
+      "jvm.memory.used": 200000000,
+      "jvm.memory.max": 1000000000,
+      "jvm.memory.used.nonheap": 550_000_000,
+    });
+    const report = analyzeMetrics(json);
+    expect(report.issues.some(i => i.category === "jvm.memory.nonheap" && i.severity === "CRITICAL")).toBe(true);
+    expect(report.recommendations.some(r => r.includes("MaxMetaspaceSize"))).toBe(true);
+  });
+
+  it("reports CRITICAL when non-heap utilization exceeds 90% of configured max", () => {
+    // 92 MB of 100 MB = 92%
+    const json = JSON.stringify({
+      "jvm.memory.used": 200000000,
+      "jvm.memory.max": 1000000000,
+      "jvm.memory.used.nonheap": 92_000_000,
+      "jvm.memory.max.nonheap": 100_000_000,
+    });
+    const report = analyzeMetrics(json);
+    expect(report.issues.some(i => i.category === "jvm.memory.nonheap" && i.severity === "CRITICAL")).toBe(true);
+  });
+
+  it("does not flag low non-heap usage", () => {
+    const json = JSON.stringify({
+      "jvm.memory.used": 200000000,
+      "jvm.memory.max": 1000000000,
+      "jvm.memory.used.nonheap": 80_000_000,
+      "jvm.memory.max.nonheap": 256_000_000,
+    });
+    const report = analyzeMetrics(json);
+    expect(report.issues.filter(i => i.category === "jvm.memory.nonheap")).toHaveLength(0);
   });
 });
 

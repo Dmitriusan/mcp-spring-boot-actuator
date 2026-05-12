@@ -23,6 +23,7 @@ export interface JvmMetrics {
   heapMax: number;
   heapUtilization: number;
   nonHeapUsed: number;
+  nonHeapMax: number;
   threadCount: number;
   threadDaemon: number;
   threadPeak: number;
@@ -127,6 +128,7 @@ function extractJvmMetrics(
     heapMax: max,
     heapUtilization: utilization,
     nonHeapUsed: getMetric(metrics, "jvm.memory.used.nonheap") ?? 0,
+    nonHeapMax: getMetric(metrics, "jvm.memory.max.nonheap") ?? -1,
     threadCount: getMetric(metrics, "jvm.threads.live") ?? getMetric(metrics, "jvm_threads_current") ?? 0,
     threadDaemon: getMetric(metrics, "jvm.threads.daemon") ?? 0,
     threadPeak: getMetric(metrics, "jvm.threads.peak") ?? 0,
@@ -178,6 +180,53 @@ function extractJvmMetrics(
       recommendations.push(
         "Consider switching to ZGC (-XX:+UseZGC) for sub-millisecond pauses, or tune G1 with -XX:MaxGCPauseMillis."
       );
+    }
+  }
+
+  if (jvm.nonHeapUsed > 0) {
+    if (jvm.nonHeapMax > 0) {
+      // Known limit — use utilization ratio
+      const nonHeapUtil = jvm.nonHeapUsed / jvm.nonHeapMax;
+      if (nonHeapUtil >= 0.9) {
+        issues.push({
+          severity: "CRITICAL",
+          category: "jvm.memory.nonheap",
+          message: `Non-heap (metaspace) utilization is ${(nonHeapUtil * 100).toFixed(1)}%. Used: ${formatBytes(jvm.nonHeapUsed)}, Max: ${formatBytes(jvm.nonHeapMax)}.`,
+        });
+        recommendations.push(
+          "Metaspace is nearly full — OOM with 'Metaspace' error is imminent. Increase with -XX:MaxMetaspaceSize or investigate class loader leaks (common in dynamic proxying frameworks)."
+        );
+      } else if (nonHeapUtil > 0.75) {
+        issues.push({
+          severity: "WARNING",
+          category: "jvm.memory.nonheap",
+          message: `Non-heap (metaspace) utilization is ${(nonHeapUtil * 100).toFixed(1)}%. Used: ${formatBytes(jvm.nonHeapUsed)}, Max: ${formatBytes(jvm.nonHeapMax)}.`,
+        });
+        recommendations.push(
+          "Metaspace usage is elevated. Monitor for growth — class loader leaks cause unbounded metaspace growth over time."
+        );
+      }
+    } else {
+      // No explicit limit (nonHeapMax == -1 or unavailable) — use absolute thresholds
+      if (jvm.nonHeapUsed > 500_000_000) {
+        issues.push({
+          severity: "CRITICAL",
+          category: "jvm.memory.nonheap",
+          message: `Non-heap (metaspace) usage is ${formatBytes(jvm.nonHeapUsed)} with no configured limit. Unbounded metaspace growth can exhaust system memory.`,
+        });
+        recommendations.push(
+          "Set -XX:MaxMetaspaceSize to cap metaspace growth. Investigate class loader leaks if usage is growing — common causes: heavy use of Spring AOP proxies, Hibernate entity enhancement, or CGLIB."
+        );
+      } else if (jvm.nonHeapUsed > 200_000_000) {
+        issues.push({
+          severity: "WARNING",
+          category: "jvm.memory.nonheap",
+          message: `Non-heap (metaspace) usage is ${formatBytes(jvm.nonHeapUsed)} with no configured limit.`,
+        });
+        recommendations.push(
+          "Consider setting -XX:MaxMetaspaceSize to cap metaspace. Without a limit, heavy use of dynamic proxies or reflection can exhaust native memory over time."
+        );
+      }
     }
   }
 
