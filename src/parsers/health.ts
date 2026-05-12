@@ -75,7 +75,9 @@ export function parseHealth(json: string): HealthReport {
     );
   }
 
-  return { overallStatus, components, issues, recommendations };
+  // Deduplicate recommendations — multiple failing components of the same type
+  // (e.g. primary db + dataSource both DOWN) otherwise produce identical entries.
+  return { overallStatus, components, issues, recommendations: [...new Set(recommendations)] };
 }
 
 function normalizeStatus(status: string | undefined): HealthStatus {
