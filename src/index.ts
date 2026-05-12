@@ -112,9 +112,9 @@ server.tool(
 // Tool 2: analyze_metrics
 server.tool(
   "analyze_metrics",
-  "Analyze Spring Boot Actuator metrics data. Detects JVM memory pressure, high error rates, connection pool exhaustion, and GC issues.",
+  "Analyze Spring Boot Actuator metrics data. Detects JVM heap pressure, non-heap (metaspace) pressure, high error rates, connection pool exhaustion, and GC issues.",
   {
-    json: z.string().describe("Flat JSON map of metric name to value, assembled from individual Spring Boot /actuator/metrics/{name} calls. Each entry may be a plain number or a Spring Boot measurement object with a 'measurements' array. Key metrics to include: jvm.memory.used, jvm.memory.max, jvm.threads.live, jvm.threads.peak, jvm.gc.pause.count, jvm.gc.pause.total, http.server.requests.count, http.server.requests.max, http.server.requests.error.count, hikaricp.connections.active, hikaricp.connections.max, hikaricp.connections.pending, hikaricp.connections.timeout. Example entry: {\"jvm.memory.used\": 524288000}"),
+    json: z.string().describe("Flat JSON map of metric name to value, assembled from individual Spring Boot /actuator/metrics/{name} calls. Each entry may be a plain number or a Spring Boot measurement object with a 'measurements' array. Key metrics to include: jvm.memory.used, jvm.memory.max, jvm.memory.used.nonheap, jvm.memory.max.nonheap, jvm.threads.live, jvm.threads.peak, jvm.gc.pause.count, jvm.gc.pause.total, http.server.requests.count, http.server.requests.max, http.server.requests.error.count, hikaricp.connections.active, hikaricp.connections.max, hikaricp.connections.pending, hikaricp.connections.timeout. Note: jvm.memory.max.nonheap is -1 when the JVM has no metaspace limit. Example entry: {\"jvm.memory.used\": 524288000}"),
   },
   async ({ json }) => {
     try {
@@ -128,6 +128,10 @@ server.tool(
         output += `| Heap Used | ${formatBytes(report.jvm.heapUsed)} |\n`;
         output += `| Heap Max | ${formatBytes(report.jvm.heapMax)} |\n`;
         output += `| Heap Utilization | ${(report.jvm.heapUtilization * 100).toFixed(1)}% |\n`;
+        if (report.jvm.nonHeapUsed > 0) {
+          const nonHeapMax = report.jvm.nonHeapMax > 0 ? ` / ${formatBytes(report.jvm.nonHeapMax)}` : " (no limit)";
+          output += `| Non-Heap (Metaspace) | ${formatBytes(report.jvm.nonHeapUsed)}${nonHeapMax} |\n`;
+        }
         output += `| Thread Count | ${report.jvm.threadCount} |\n`;
         output += `| Thread Peak | ${report.jvm.threadPeak} |\n`;
         output += `| GC Pauses | ${report.jvm.gcPauseCount} (${report.jvm.gcPauseTotal.toFixed(1)}s total) |\n`;
